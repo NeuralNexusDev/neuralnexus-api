@@ -77,6 +77,18 @@ func (s *SteamData) CreateLinkedAccount(userID string) *LinkedAccount {
 // VerifySteamOpenIDCallback verifies an OpenID 2.0 assertion by POSTing it
 // back to Steam's own endpoint, returning the caller's SteamID64.
 func VerifySteamOpenIDCallback(ctx context.Context, cfg config.Steam, query url.Values) (string, error) {
+	checkValues := url.Values{}
+	for k, v := range query {
+		if !strings.HasPrefix(k, "openid.") {
+			continue
+		}
+		if len(v) > 1 {
+			reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- repeated", k)
+			return "", ErrInvalidAssertion
+		}
+		checkValues[k] = v
+	}
+
 	if query.Get("openid.mode") != "id_res" {
 		reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- unexpected openid.mode")
 		return "", ErrInvalidAssertion
@@ -91,16 +103,19 @@ func VerifySteamOpenIDCallback(ctx context.Context, cfg config.Steam, query url.
 
 	// check_authentication only confirms the signature is valid over
 	// whatever fields openid.signed lists - it says nothing about whether
-	// claimed_id was one of them, so that has to be checked separately.
-	if !slices.Contains(strings.Split(query.Get("openid.signed"), ","), "claimed_id") {
-		reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- openid.signed does not cover claimed_id")
-		return "", ErrInvalidAssertion
+	// the fields section 10.1 requires were among them, so that has to be
+	// checked separately.
+	signed := strings.Split(query.Get("openid.signed"), ",")
+	for _, name := range []string{"op_endpoint", "return_to", "response_nonce", "assoc_handle", "claimed_id", "identity"} {
+		if name == "identity" && !query.Has("openid.identity") {
+			continue
+		}
+		if !slices.Contains(signed, name) {
+			reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- openid.signed does not cover", name)
+			return "", ErrInvalidAssertion
+		}
 	}
 
-	checkValues := url.Values{}
-	for k, v := range query {
-		checkValues[k] = v
-	}
 	checkValues.Set("openid.mode", "check_authentication")
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.OpenIDLoginURL, strings.NewReader(checkValues.Encode()))
