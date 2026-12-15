@@ -22,6 +22,8 @@ import (
 
 // -------------- Global Variables --------------
 
+const maxCheckAuthReplyBytes = 4096
+
 var (
 	ErrInvalidAssertion         = errors.New("invalid openid assertion")
 	ErrSteamOpenIDCheck         = errors.New("steam openid check_authentication error")
@@ -167,9 +169,13 @@ func VerifySteamOpenIDCallback(ctx context.Context, cfg config.Steam, apiUrl str
 		return "", ErrSteamOpenIDCheck
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCheckAuthReplyBytes+1))
 	if err != nil {
 		return "", err
+	}
+	if len(body) > maxCheckAuthReplyBytes {
+		reqctx.Log(ctx, ErrSteamOpenIDCheck.Error(), "- reply is longer than the bound")
+		return "", ErrSteamOpenIDCheck
 	}
 	if !responseIsValid(body) {
 		reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- steam rejected the openid assertion")
