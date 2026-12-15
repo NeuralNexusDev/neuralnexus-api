@@ -24,7 +24,6 @@ type ProtoEncoder interface {
 
 // -------------- Functions --------------
 
-// acceptedType -- The first media type of the Accept header, with surrounding spaces trimmed
 func acceptedType(r *http.Request) string {
 	first, _, _ := strings.Cut(r.Header.Get("Accept"), ",")
 	return strings.TrimSpace(first)
