@@ -45,19 +45,22 @@ func NewNotFoundProblem(message string) *Problem {
 
 // SendProblemStruct -- Send data, a struct that embeds the Problem and adds extension members, as JSON or XML; Protobuf output carries the Problem members only
 func SendProblemStruct[T any](w http.ResponseWriter, r *http.Request, problem *Problem, data T) {
-	accept := r.Header.Get("Accept")
+	accept := acceptedType(r)
 	if accept == "application/x-protobuf" {
 		problem.SendProblem(w, r)
 		return
 	}
-	var content string = "application/problem+"
+	var content string
 	var structBytes []byte
 	if accept == "application/xml" {
-		content += "xml"
-		structBytes, _ = xml.Marshal(data)
+		var err error
+		structBytes, err = xml.Marshal(data)
+		if err == nil && len(structBytes) > 0 {
+			content = "application/problem+xml"
+		}
 	}
-	if structBytes == nil {
-		content += "json"
+	if content == "" {
+		content = "application/problem+json"
 		structBytes, _ = json.Marshal(data)
 	}
 	w.Header().Set("Content-Type", content)
@@ -67,26 +70,33 @@ func SendProblemStruct[T any](w http.ResponseWriter, r *http.Request, problem *P
 
 // SendProblem -- Send a Problem as JSON, XML or Protobuf
 func (problem *Problem) SendProblem(w http.ResponseWriter, r *http.Request) {
-	var content string = "application/problem+"
+	var content string
 	var structBytes []byte
-	switch accept := r.Header.Get("Accept"); accept {
+	var err error
+	switch acceptedType(r) {
 	case "application/x-protobuf":
-		content += "x-protobuf"
-		if pb, ok := any(problem).(proto.Message); ok {
-			structBytes, _ = proto.Marshal(pb)
-		}
-		if encoder, ok := any(problem).(ProtoEncoder); ok {
-			structBytes, _ = proto.Marshal(encoder.ToProto())
+		structBytes, err = proto.Marshal(problem)
+		if err == nil {
+			content = "application/problem+x-protobuf"
 		}
 	case "application/xml":
-		content += "xml"
-		structBytes, _ = xml.Marshal(problem)
+		structBytes, err = xml.Marshal(problem)
+		if err == nil && len(structBytes) > 0 {
+			content = "application/problem+xml"
+		}
 	}
-	if structBytes == nil {
-		content += "json"
-		structBytes, _ = json.Marshal(problem)
+	if content == "" {
+		problem.sendJSON(w)
+		return
 	}
 	w.Header().Set("Content-Type", content)
+	w.WriteHeader(int(problem.Status))
+	w.Write(structBytes)
+}
+
+func (problem *Problem) sendJSON(w http.ResponseWriter) {
+	structBytes, _ := json.Marshal(problem)
+	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(int(problem.Status))
 	w.Write(structBytes)
 }
