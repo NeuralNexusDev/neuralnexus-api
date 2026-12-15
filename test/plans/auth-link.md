@@ -136,6 +136,7 @@
 | LKS-80 | VerifySteamOpenIDCallback | Error Path | The return address carries no state | The return address is the callback URL with no query | Returns `ErrInvalidAssertion`-wrapped error | P0 |  |
 | LKS-81 | VerifySteamOpenIDCallback | Error Path | A URL does not parse | In turn a return address that is not a valid URL and an API address that is not a valid URL | Returns `ErrInvalidAssertion`-wrapped error in both cases | P1 |  |
 | LKS-82 | VerifySteamOpenIDCallback | Edge Case | Callback URL forms the specification accepts | In turn an API address with a trailing slash, and a return address with an extra parameter that the request carries with the same value; Steam's endpoint answers that the assertion is valid | Returns the SteamID64, err nil in both cases | P1 |  |
+| LKS-83 | VerifySteamOpenIDCallback | Error Path | Steam answers with a reply longer than the bound | In turn a 200 reply one byte over the bound that ends with the valid line, and a 200 reply of exactly the bound that ends with the valid line | The first call returns `ErrSteamOpenIDCheck` and not `ErrInvalidAssertion`; the second returns the SteamID64 | P1 |  |
 | LKS-13 | responseIsValid | Happy Path | Body contains a line saying the assertion is valid | `[]byte("ns:foo\nis_valid:true\n")` | Returns true | P2 |  |
 | LKS-14 | responseIsValid | Edge Case | The validity line is present but false, or absent | `"is_valid:false"` and separately `"ns:foo"` alone | Returns false | P2 |  |
 | LKS-15 | responseIsValid | Edge Case | Empty body | `[]byte("")` | Returns false | P3 |  |

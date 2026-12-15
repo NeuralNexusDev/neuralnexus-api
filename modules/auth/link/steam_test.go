@@ -408,6 +408,48 @@ func TestST06to12VerifySteamOpenIDCallback(t *testing.T) {
 			t.Errorf("extra parameter: VerifySteamOpenIDCallback() = %q, want 76500000000000001", got)
 		}
 	})
+	t.Run("LKS-83_ReplyBound", func(t *testing.T) {
+		const head = "ns:http://specs.openid.net/auth/2.0\npad:"
+		build := func(total int, tail string) string {
+			return head + strings.Repeat("x", total-len(head)-len(tail)) + tail
+		}
+
+		over := build(maxCheckAuthReplyBytes+1, "\nis_valid:true")
+		if len(over) != maxCheckAuthReplyBytes+1 {
+			t.Fatalf("len(over) = %d, want %d", len(over), maxCheckAuthReplyBytes+1)
+		}
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(over))
+		}))
+		defer ts.Close()
+		cfg := testutil.NewConfig(func(c *config.Config) { c.Steam.OpenIDLoginURL = ts.URL })
+
+		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, testutil.NewConfig().ApiUrl, validSteamQuery("76500000000000001"))
+		if !errors.Is(err, ErrSteamOpenIDCheck) {
+			t.Fatalf("over the bound: error = %v, want %v", err, ErrSteamOpenIDCheck)
+		}
+		if errors.Is(err, ErrInvalidAssertion) {
+			t.Errorf("over the bound: error should not be ErrInvalidAssertion, got %v", err)
+		}
+
+		exact := build(maxCheckAuthReplyBytes, "\nis_valid:true\n")
+		if len(exact) != maxCheckAuthReplyBytes {
+			t.Fatalf("len(exact) = %d, want %d", len(exact), maxCheckAuthReplyBytes)
+		}
+		ts2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(exact))
+		}))
+		defer ts2.Close()
+		cfg = testutil.NewConfig(func(c *config.Config) { c.Steam.OpenIDLoginURL = ts2.URL })
+
+		got, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, testutil.NewConfig().ApiUrl, validSteamQuery("76500000000000001"))
+		if err != nil {
+			t.Fatalf("at the bound: unexpected error: %v", err)
+		}
+		if got != "76500000000000001" {
+			t.Errorf("at the bound: VerifySteamOpenIDCallback() = %q, want 76500000000000001", got)
+		}
+	})
 }
 
 func TestST13to15ResponseIsValid(t *testing.T) {
