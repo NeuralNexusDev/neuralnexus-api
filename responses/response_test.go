@@ -122,6 +122,286 @@ func TestSendProblemStruct(t *testing.T) {
 			t.Errorf("problem = %v, want status 404 and detail gone", &got)
 		}
 	})
+
+	t.Run("RR-24_XmlFailureStillSendsProblemJson", func(t *testing.T) {
+		problem := NewNotFoundProblem("gone")
+		cases := []struct {
+			name string
+			send func(w http.ResponseWriter, r *http.Request)
+			want string
+		}{
+			{
+				name: "map member",
+				send: func(w http.ResponseWriter, r *http.Request) {
+					SendProblemStruct(w, r, problem, rrWithMap{Name: "x", Tags: map[string]int{"a": 1}})
+				},
+				want: `{"name":"x","tags":{"a":1}}`,
+			},
+			{
+				name: "nil pointer",
+				send: func(w http.ResponseWriter, r *http.Request) {
+					SendProblemStruct(w, r, problem, (*rrExtendedProblem)(nil))
+				},
+				want: `null`,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				w := httptest.NewRecorder()
+				r := httptest.NewRequest(http.MethodGet, "/", nil)
+				r.Header.Set("Accept", "application/xml")
+
+				tc.send(w, r)
+
+				if w.Code != http.StatusNotFound {
+					t.Fatalf("status = %d, want %d", w.Code, http.StatusNotFound)
+				}
+				if ct := w.Header().Get("Content-Type"); ct != "application/problem+json" {
+					t.Fatalf("Content-Type = %q, want application/problem+json", ct)
+				}
+				if got := w.Body.String(); got != tc.want {
+					t.Errorf("body = %q, want %q", got, tc.want)
+				}
+			})
+		}
+	})
+}
+
+type rrPlain struct {
+	A int    `json:"a" xml:"a"`
+	B string `json:"b" xml:"b"`
+}
+
+type rrWithMap struct {
+	Name string         `json:"name" xml:"name"`
+	Tags map[string]int `json:"tags" xml:"tags"`
+}
+
+type rrEncoder struct {
+	Value string
+}
+
+func (e rrEncoder) ToProto() proto.Message {
+	return wrapperspb.String(e.Value)
+}
+
+func rrAcceptRequest(accept string) *http.Request {
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	if accept != "" {
+		r.Header.Set("Accept", accept)
+	}
+	return r
+}
+
+func rrRequireNotAcceptable(t *testing.T, w *httptest.ResponseRecorder) {
+	t.Helper()
+	if w.Code != http.StatusNotAcceptable {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusNotAcceptable)
+	}
+	if ct := w.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Fatalf("Content-Type = %q, want application/problem+json", ct)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("body is not JSON: %v", err)
+	}
+	want := map[string]any{
+		"type":     "about:blank",
+		"status":   float64(406),
+		"title":    "Not Acceptable",
+		"detail":   "Not acceptable",
+		"instance": "https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/406",
+	}
+	if len(got) != len(want) {
+		t.Errorf("body = %v, want only the members %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s = %v, want %v", k, got[k], v)
+		}
+	}
+}
+
+func TestSendStruct(t *testing.T) {
+	t.Run("RR-16_OtherAcceptValuesSendJson", func(t *testing.T) {
+		for _, accept := range []string{"", "*/*", "application/json", "text/html", "Application/XML", "application/xml;q=0.9"} {
+			t.Run(accept, func(t *testing.T) {
+				w := httptest.NewRecorder()
+
+				SendStruct(w, rrAcceptRequest(accept), http.StatusOK, rrPlain{A: 1, B: "x"})
+
+				if w.Code != http.StatusOK {
+					t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+				}
+				if ct := w.Header().Get("Content-Type"); ct != "application/json" {
+					t.Fatalf("Content-Type = %q, want application/json", ct)
+				}
+				if got := w.Body.String(); got != `{"a":1,"b":"x"}` {
+					t.Errorf("body = %q, want the JSON of the struct", got)
+				}
+			})
+		}
+	})
+
+	t.Run("RR-17_FirstValueXmlSendsXml", func(t *testing.T) {
+		for _, accept := range []string{"application/xml", "application/xml, application/json", " application/xml ,text/html"} {
+			t.Run(accept, func(t *testing.T) {
+				w := httptest.NewRecorder()
+
+				SendStruct(w, rrAcceptRequest(accept), http.StatusOK, rrPlain{A: 1, B: "x"})
+
+				if w.Code != http.StatusOK {
+					t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+				}
+				if ct := w.Header().Get("Content-Type"); ct != "application/xml" {
+					t.Fatalf("Content-Type = %q, want application/xml", ct)
+				}
+				if got := w.Body.String(); got != "<rrPlain><a>1</a><b>x</b></rrPlain>" {
+					t.Errorf("body = %q, want the XML of the struct", got)
+				}
+			})
+		}
+	})
+
+	t.Run("RR-18_FirstValueProtobufSendsProtobuf", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			accept string
+			data   func() any
+		}{
+			{"proto message", "application/x-protobuf", func() any { return wrapperspb.String("hello") }},
+			{"proto encoder", "application/x-protobuf", func() any { return rrEncoder{Value: "hello"} }},
+			{"list of types", "application/x-protobuf, application/json", func() any { return wrapperspb.String("hello") }},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				w := httptest.NewRecorder()
+
+				SendStruct(w, rrAcceptRequest(tc.accept), http.StatusOK, tc.data())
+
+				if w.Code != http.StatusOK {
+					t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+				}
+				if ct := w.Header().Get("Content-Type"); ct != "application/x-protobuf" {
+					t.Fatalf("Content-Type = %q, want application/x-protobuf", ct)
+				}
+				var got wrapperspb.StringValue
+				if err := proto.Unmarshal(w.Body.Bytes(), &got); err != nil {
+					t.Fatalf("body is not a StringValue message: %v", err)
+				}
+				if got.Value != "hello" {
+					t.Errorf("value = %q, want hello", got.Value)
+				}
+			})
+		}
+	})
+
+	t.Run("RR-19_ProtobufWithoutProtobufFormAnswers406", func(t *testing.T) {
+		for _, status := range []int{http.StatusOK, http.StatusCreated} {
+			t.Run(http.StatusText(status), func(t *testing.T) {
+				w := httptest.NewRecorder()
+
+				SendStruct(w, rrAcceptRequest("application/x-protobuf"), status, rrPlain{A: 1, B: "secret-payload"})
+
+				rrRequireNotAcceptable(t, w)
+				if strings.Contains(w.Body.String(), "secret-payload") {
+					t.Errorf("body = %q, want none of the payload", w.Body.String())
+				}
+			})
+		}
+	})
+
+	t.Run("RR-20_XmlMarshalErrorAnswers406", func(t *testing.T) {
+		w := httptest.NewRecorder()
+
+		SendStruct(w, rrAcceptRequest("application/xml"), http.StatusOK, rrWithMap{Name: "secret-payload", Tags: map[string]int{"a": 1}})
+
+		rrRequireNotAcceptable(t, w)
+		if strings.Contains(w.Body.String(), "secret-payload") {
+			t.Errorf("body = %q, want none of the payload", w.Body.String())
+		}
+	})
+
+	t.Run("RR-21_EmptyXmlFallsBackToJson", func(t *testing.T) {
+		cases := []struct {
+			name string
+			send func(w http.ResponseWriter, r *http.Request)
+			want string
+		}{
+			{"empty slice", func(w http.ResponseWriter, r *http.Request) { SendStruct(w, r, http.StatusCreated, []rrPlain{}) }, `[]`},
+			{"nil pointer", func(w http.ResponseWriter, r *http.Request) { SendStruct(w, r, http.StatusCreated, (*rrPlain)(nil)) }, `null`},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				w := httptest.NewRecorder()
+
+				tc.send(w, rrAcceptRequest("application/xml"))
+
+				if w.Code != http.StatusCreated {
+					t.Fatalf("status = %d, want %d", w.Code, http.StatusCreated)
+				}
+				if ct := w.Header().Get("Content-Type"); ct != "application/json" {
+					t.Fatalf("Content-Type = %q, want application/json", ct)
+				}
+				if got := w.Body.String(); got != tc.want {
+					t.Errorf("body = %q, want %q", got, tc.want)
+				}
+			})
+		}
+	})
+}
+
+func TestBadRequest(t *testing.T) {
+	t.Run("RR-22_ProblemFormatFollowsFirstAcceptValue", func(t *testing.T) {
+		cases := []struct {
+			accept string
+			want   string
+		}{
+			{"", "application/problem+json"},
+			{"*/*", "application/problem+json"},
+			{"text/html", "application/problem+json"},
+			{"application/xml, application/json", "application/problem+xml"},
+			{"application/x-protobuf, application/json", "application/problem+x-protobuf"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.accept, func(t *testing.T) {
+				w := httptest.NewRecorder()
+
+				BadRequest(w, rrAcceptRequest(tc.accept), "bad")
+
+				if w.Code != http.StatusBadRequest {
+					t.Fatalf("status = %d, want %d", w.Code, http.StatusBadRequest)
+				}
+				if ct := w.Header().Get("Content-Type"); ct != tc.want {
+					t.Fatalf("Content-Type = %q, want %q", ct, tc.want)
+				}
+				switch tc.want {
+				case "application/problem+xml":
+					if !strings.Contains(w.Body.String(), "<detail>bad</detail>") {
+						t.Errorf("body = %q, want an XML problem with the detail", w.Body.String())
+					}
+				case "application/problem+x-protobuf":
+					var got problempb.Problem
+					if err := proto.Unmarshal(w.Body.Bytes(), &got); err != nil {
+						t.Fatalf("body is not a Problem message: %v", err)
+					}
+					if got.Status != 400 || got.Detail != "bad" {
+						t.Errorf("problem = %v, want status 400 and detail bad", &got)
+					}
+				default:
+					rrRequireProblem(t, w, http.StatusBadRequest, "bad")
+				}
+			})
+		}
+	})
+
+	t.Run("RR-23_ProtobufMarshalFailureSendsProblemJson", func(t *testing.T) {
+		w := httptest.NewRecorder()
+
+		BadRequest(w, rrAcceptRequest("application/x-protobuf"), "bad\xff")
+
+		rrRequireProblem(t, w, http.StatusBadRequest, "bad\ufffd")
+	})
 }
 
 type rrDecoded struct {
