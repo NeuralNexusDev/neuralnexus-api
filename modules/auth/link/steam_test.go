@@ -132,6 +132,8 @@ func validSteamQuery(claimedID string) url.Values {
 	q.Set("openid.signed", "op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle")
 	q.Set("openid.sig", "deadbeef")
 	q.Set("openid.ns", "http://specs.openid.net/auth/2.0")
+	q.Set("state", "test-state")
+	q.Set("openid.return_to", "https://api.neuralnexus.test/api/openid?state=test-state")
 	return q
 }
 
@@ -152,7 +154,7 @@ func TestST06to12VerifySteamOpenIDCallback(t *testing.T) {
 		defer ts.Close()
 		cfg := testutil.NewConfig(func(c *config.Config) { c.Steam.OpenIDLoginURL = ts.URL })
 
-		got, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, validSteamQuery("76500000000000001"))
+		got, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, testutil.NewConfig().ApiUrl, validSteamQuery("76500000000000001"))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -164,7 +166,7 @@ func TestST06to12VerifySteamOpenIDCallback(t *testing.T) {
 	t.Run("LKS-07_WrongMode", func(t *testing.T) {
 		q := validSteamQuery("76500000000000001")
 		q.Set("openid.mode", "cancel")
-		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, q)
+		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, testutil.NewConfig().ApiUrl, q)
 		if !errors.Is(err, ErrInvalidAssertion) {
 			t.Fatalf("expected ErrInvalidAssertion, got %v", err)
 		}
@@ -173,7 +175,7 @@ func TestST06to12VerifySteamOpenIDCallback(t *testing.T) {
 	t.Run("LKS-08_InvalidClaimedID", func(t *testing.T) {
 		q := validSteamQuery("76500000000000001")
 		q.Set("openid.claimed_id", "not-a-steam-url")
-		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, q)
+		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, testutil.NewConfig().ApiUrl, q)
 		if !errors.Is(err, ErrInvalidAssertion) {
 			t.Fatalf("expected ErrInvalidAssertion, got %v", err)
 		}
@@ -182,7 +184,7 @@ func TestST06to12VerifySteamOpenIDCallback(t *testing.T) {
 	t.Run("LKS-09_SignedDoesNotCoverClaimedID", func(t *testing.T) {
 		q := validSteamQuery("76500000000000001")
 		q.Set("openid.signed", "op_endpoint,identity,return_to,response_nonce,assoc_handle")
-		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, q)
+		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, testutil.NewConfig().ApiUrl, q)
 		if !errors.Is(err, ErrInvalidAssertion) {
 			t.Fatalf("expected ErrInvalidAssertion, got %v", err)
 		}
@@ -191,7 +193,7 @@ func TestST06to12VerifySteamOpenIDCallback(t *testing.T) {
 	t.Run("LKS-10_NetworkErrorIsNotInvalidAssertion", func(t *testing.T) {
 		cfg := testutil.NewConfig(func(c *config.Config) { c.Steam.OpenIDLoginURL = "http://127.0.0.1:1" })
 
-		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, validSteamQuery("76500000000000001"))
+		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, testutil.NewConfig().ApiUrl, validSteamQuery("76500000000000001"))
 		if err == nil {
 			t.Fatal("expected an error")
 		}
@@ -207,7 +209,7 @@ func TestST06to12VerifySteamOpenIDCallback(t *testing.T) {
 		defer ts.Close()
 		cfg := testutil.NewConfig(func(c *config.Config) { c.Steam.OpenIDLoginURL = ts.URL })
 
-		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, validSteamQuery("76500000000000001"))
+		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, testutil.NewConfig().ApiUrl, validSteamQuery("76500000000000001"))
 		if !errors.Is(err, ErrSteamOpenIDCheck) {
 			t.Fatalf("error = %v, want %v", err, ErrSteamOpenIDCheck)
 		}
@@ -223,7 +225,7 @@ func TestST06to12VerifySteamOpenIDCallback(t *testing.T) {
 		defer ts.Close()
 		cfg := testutil.NewConfig(func(c *config.Config) { c.Steam.OpenIDLoginURL = ts.URL })
 
-		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, validSteamQuery("76500000000000001"))
+		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, testutil.NewConfig().ApiUrl, validSteamQuery("76500000000000001"))
 		if !errors.Is(err, ErrInvalidAssertion) {
 			t.Fatalf("expected ErrInvalidAssertion, got %v", err)
 		}
@@ -233,7 +235,7 @@ func TestST06to12VerifySteamOpenIDCallback(t *testing.T) {
 		for _, key := range []string{"openid.claimed_id", "openid.sig"} {
 			q := validSteamQuery("76500000000000001")
 			q.Add(key, "second")
-			_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, q)
+			_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, testutil.NewConfig().ApiUrl, q)
 			if !errors.Is(err, ErrInvalidAssertion) {
 				t.Errorf("repeated %s: error = %v, want ErrInvalidAssertion", key, err)
 			}
@@ -252,10 +254,9 @@ func TestST06to12VerifySteamOpenIDCallback(t *testing.T) {
 		defer ts.Close()
 		cfg := testutil.NewConfig(func(c *config.Config) { c.Steam.OpenIDLoginURL = ts.URL })
 		q := validSteamQuery("76500000000000001")
-		q.Set("state", "s1")
 		q.Set("extra", "x")
 
-		steamID, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, q)
+		steamID, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, testutil.NewConfig().ApiUrl, q)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -289,7 +290,7 @@ func TestST06to12VerifySteamOpenIDCallback(t *testing.T) {
 				}
 			}
 			q.Set("openid.signed", strings.Join(kept, ","))
-			_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, q)
+			_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, testutil.NewConfig().ApiUrl, q)
 			if !errors.Is(err, ErrInvalidAssertion) {
 				t.Errorf("signed without %s: error = %v, want ErrInvalidAssertion", missing, err)
 			}
@@ -306,12 +307,105 @@ func TestST06to12VerifySteamOpenIDCallback(t *testing.T) {
 		q.Del("openid.identity")
 		q.Set("openid.signed", "op_endpoint,claimed_id,return_to,response_nonce,assoc_handle")
 
-		got, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, q)
+		got, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, testutil.NewConfig().ApiUrl, q)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if got != "76500000000000001" {
 			t.Errorf("VerifySteamOpenIDCallback() = %q, want 76500000000000001", got)
+		}
+	})
+
+	t.Run("LKS-78_ReturnToNotTheCallbackURL", func(t *testing.T) {
+		tests := []struct {
+			name     string
+			returnTo string
+			absent   bool
+		}{
+			{"absent", "", true},
+			{"host", "https://neuralnexus.test/api/openid?state=test-state", false},
+			{"scheme", "http://api.neuralnexus.test/api/openid?state=test-state", false},
+			{"path", "https://api.neuralnexus.test/api/other?state=test-state", false},
+		}
+		for _, tc := range tests {
+			q := validSteamQuery("76500000000000001")
+			if tc.absent {
+				q.Del("openid.return_to")
+			} else {
+				q.Set("openid.return_to", tc.returnTo)
+			}
+			_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, testutil.NewConfig().ApiUrl, q)
+			if !errors.Is(err, ErrInvalidAssertion) {
+				t.Errorf("%s: error = %v, want ErrInvalidAssertion", tc.name, err)
+			}
+		}
+	})
+
+	t.Run("LKS-79_ReturnToParameterDiffersFromRequest", func(t *testing.T) {
+		tests := []struct {
+			name     string
+			returnTo string
+		}{
+			{"state", "https://api.neuralnexus.test/api/openid?state=other"},
+			{"extra parameter", "https://api.neuralnexus.test/api/openid?state=test-state&x=1"},
+		}
+		for _, tc := range tests {
+			q := validSteamQuery("76500000000000001")
+			q.Set("openid.return_to", tc.returnTo)
+			_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, testutil.NewConfig().ApiUrl, q)
+			if !errors.Is(err, ErrInvalidAssertion) {
+				t.Errorf("%s: error = %v, want ErrInvalidAssertion", tc.name, err)
+			}
+		}
+	})
+
+	t.Run("LKS-80_ReturnToWithoutState", func(t *testing.T) {
+		q := validSteamQuery("76500000000000001")
+		q.Set("openid.return_to", "https://api.neuralnexus.test/api/openid")
+		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, testutil.NewConfig().ApiUrl, q)
+		if !errors.Is(err, ErrInvalidAssertion) {
+			t.Fatalf("expected ErrInvalidAssertion, got %v", err)
+		}
+	})
+
+	t.Run("LKS-81_UnparsableURL", func(t *testing.T) {
+		q := validSteamQuery("76500000000000001")
+		q.Set("openid.return_to", "%zz")
+		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, testutil.NewConfig().ApiUrl, q)
+		if !errors.Is(err, ErrInvalidAssertion) {
+			t.Errorf("return_to: error = %v, want ErrInvalidAssertion", err)
+		}
+
+		_, err = VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, "://bad", validSteamQuery("76500000000000001"))
+		if !errors.Is(err, ErrInvalidAssertion) {
+			t.Errorf("api url: error = %v, want ErrInvalidAssertion", err)
+		}
+	})
+
+	t.Run("LKS-82_AcceptedCallbackForms", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("ns:http://specs.openid.net/auth/2.0\nis_valid:true\n"))
+		}))
+		defer ts.Close()
+		cfg := testutil.NewConfig(func(c *config.Config) { c.Steam.OpenIDLoginURL = ts.URL })
+
+		got, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, "https://api.neuralnexus.test/", validSteamQuery("76500000000000001"))
+		if err != nil {
+			t.Fatalf("trailing slash api url: unexpected error: %v", err)
+		}
+		if got != "76500000000000001" {
+			t.Errorf("trailing slash api url: VerifySteamOpenIDCallback() = %q, want 76500000000000001", got)
+		}
+
+		q := validSteamQuery("76500000000000001")
+		q.Set("x", "1")
+		q.Set("openid.return_to", "https://api.neuralnexus.test/api/openid?state=test-state&x=1")
+		got, err = VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, testutil.NewConfig().ApiUrl, q)
+		if err != nil {
+			t.Fatalf("extra parameter: unexpected error: %v", err)
+		}
+		if got != "76500000000000001" {
+			t.Errorf("extra parameter: VerifySteamOpenIDCallback() = %q, want 76500000000000001", got)
 		}
 	})
 }
