@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,7 +181,7 @@ func TestST06to12VerifySteamOpenIDCallback(t *testing.T) {
 
 	t.Run("LKS-09_SignedDoesNotCoverClaimedID", func(t *testing.T) {
 		q := validSteamQuery("76500000000000001")
-		q.Set("openid.signed", "op_endpoint,identity,return_to")
+		q.Set("openid.signed", "op_endpoint,identity,return_to,response_nonce,assoc_handle")
 		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, q)
 		if !errors.Is(err, ErrInvalidAssertion) {
 			t.Fatalf("expected ErrInvalidAssertion, got %v", err)
@@ -225,6 +226,92 @@ func TestST06to12VerifySteamOpenIDCallback(t *testing.T) {
 		_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, validSteamQuery("76500000000000001"))
 		if !errors.Is(err, ErrInvalidAssertion) {
 			t.Fatalf("expected ErrInvalidAssertion, got %v", err)
+		}
+	})
+
+	t.Run("LKS-74_RepeatedOpenIDField", func(t *testing.T) {
+		for _, key := range []string{"openid.claimed_id", "openid.sig"} {
+			q := validSteamQuery("76500000000000001")
+			q.Add(key, "second")
+			_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, q)
+			if !errors.Is(err, ErrInvalidAssertion) {
+				t.Errorf("repeated %s: error = %v, want ErrInvalidAssertion", key, err)
+			}
+		}
+	})
+
+	t.Run("LKS-75_ForwardsOnlyOpenIDFields", func(t *testing.T) {
+		var got url.Values
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := r.ParseForm(); err != nil {
+				t.Errorf("failed to parse check_authentication body: %v", err)
+			}
+			got = r.PostForm
+			_, _ = w.Write([]byte("ns:http://specs.openid.net/auth/2.0\nis_valid:true\n"))
+		}))
+		defer ts.Close()
+		cfg := testutil.NewConfig(func(c *config.Config) { c.Steam.OpenIDLoginURL = ts.URL })
+		q := validSteamQuery("76500000000000001")
+		q.Set("state", "s1")
+		q.Set("extra", "x")
+
+		steamID, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, q)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if steamID != "76500000000000001" {
+			t.Errorf("VerifySteamOpenIDCallback() = %q, want 76500000000000001", steamID)
+		}
+		want := url.Values{}
+		for k, v := range q {
+			if strings.HasPrefix(k, "openid.") {
+				want[k] = v
+			}
+		}
+		want.Set("openid.mode", "check_authentication")
+		if len(got) != len(want) {
+			t.Errorf("forwarded keys = %v, want %v", got, want)
+		}
+		for k, v := range want {
+			if len(got[k]) != 1 || got[k][0] != v[0] {
+				t.Errorf("forwarded %s = %v, want %v", k, got[k], v)
+			}
+		}
+	})
+
+	t.Run("LKS-76_SignedMissingRequiredField", func(t *testing.T) {
+		for _, missing := range []string{"op_endpoint", "return_to", "response_nonce", "assoc_handle", "claimed_id", "identity"} {
+			q := validSteamQuery("76500000000000001")
+			var kept []string
+			for _, name := range strings.Split(q.Get("openid.signed"), ",") {
+				if name != missing {
+					kept = append(kept, name)
+				}
+			}
+			q.Set("openid.signed", strings.Join(kept, ","))
+			_, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), testutil.NewConfig().Steam, q)
+			if !errors.Is(err, ErrInvalidAssertion) {
+				t.Errorf("signed without %s: error = %v, want ErrInvalidAssertion", missing, err)
+			}
+		}
+	})
+
+	t.Run("LKS-77_NoIdentityFieldNoIdentitySigned", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("ns:http://specs.openid.net/auth/2.0\nis_valid:true\n"))
+		}))
+		defer ts.Close()
+		cfg := testutil.NewConfig(func(c *config.Config) { c.Steam.OpenIDLoginURL = ts.URL })
+		q := validSteamQuery("76500000000000001")
+		q.Del("openid.identity")
+		q.Set("openid.signed", "op_endpoint,claimed_id,return_to,response_nonce,assoc_handle")
+
+		got, err := VerifySteamOpenIDCallback(testutil.LogContext(context.Background()), cfg.Steam, q)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != "76500000000000001" {
+			t.Errorf("VerifySteamOpenIDCallback() = %q, want 76500000000000001", got)
 		}
 	})
 }
