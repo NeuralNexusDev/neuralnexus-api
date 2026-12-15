@@ -76,7 +76,7 @@ func (s *SteamData) CreateLinkedAccount(userID string) *LinkedAccount {
 
 // VerifySteamOpenIDCallback verifies an OpenID 2.0 assertion by POSTing it
 // back to Steam's own endpoint, returning the caller's SteamID64.
-func VerifySteamOpenIDCallback(ctx context.Context, cfg config.Steam, query url.Values) (string, error) {
+func VerifySteamOpenIDCallback(ctx context.Context, cfg config.Steam, apiUrl string, query url.Values) (string, error) {
 	checkValues := url.Values{}
 	for k, v := range query {
 		if !strings.HasPrefix(k, "openid.") {
@@ -114,6 +114,38 @@ func VerifySteamOpenIDCallback(ctx context.Context, cfg config.Steam, query url.
 			reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- openid.signed does not cover", name)
 			return "", ErrInvalidAssertion
 		}
+	}
+
+	apiBase, err := url.Parse(apiUrl)
+	if err != nil {
+		reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- api url does not parse")
+		return "", ErrInvalidAssertion
+	}
+	callback := apiBase.JoinPath("api", "openid")
+
+	returnTo, err := url.Parse(query.Get("openid.return_to"))
+	if err != nil {
+		reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- openid.return_to does not parse")
+		return "", ErrInvalidAssertion
+	}
+
+	callbackPath := "/" + strings.TrimPrefix(callback.Path, "/")
+	if returnTo.Scheme != callback.Scheme || returnTo.Host != callback.Host || returnTo.Path != callbackPath {
+		reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- openid.return_to is not the callback url")
+		return "", ErrInvalidAssertion
+	}
+
+	returnToQuery := returnTo.Query()
+	for key, values := range returnToQuery {
+		if !slices.Equal(query[key], values) {
+			reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- openid.return_to parameter differs from the request:", key)
+			return "", ErrInvalidAssertion
+		}
+	}
+
+	if !returnToQuery.Has("state") {
+		reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- openid.return_to has no state")
+		return "", ErrInvalidAssertion
 	}
 
 	checkValues.Set("openid.mode", "check_authentication")

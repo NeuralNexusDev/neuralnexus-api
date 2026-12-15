@@ -123,6 +123,11 @@ LKS-74: validation of the Steam OpenID assertion on the callback: mode, claimed 
 LKS-75: validation of the Steam OpenID assertion on the callback: mode, claimed id, signed fields and Steam's confirmation
 LKS-76: validation of the Steam OpenID assertion on the callback: mode, claimed id, signed fields and Steam's confirmation
 LKS-77: validation of the Steam OpenID assertion on the callback: mode, claimed id, signed fields and Steam's confirmation
+LKS-78: validation of the Steam OpenID assertion on the callback: mode, claimed id, signed fields and Steam's confirmation
+LKS-79: validation of the Steam OpenID assertion on the callback: mode, claimed id, signed fields and Steam's confirmation
+LKS-80: validation of the Steam OpenID assertion on the callback: mode, claimed id, signed fields and Steam's confirmation
+LKS-81: validation of the Steam OpenID assertion on the callback: mode, claimed id, signed fields and Steam's confirmation
+LKS-82: validation of the Steam OpenID assertion on the callback: mode, claimed id, signed fields and Steam's confirmation
 LKS-13: reading Steam's verification reply, which decides whether a login is accepted
 LKS-14: reading Steam's verification reply, which decides whether a login is accepted
 LKS-15: reading Steam's verification reply, which decides whether a login is accepted
