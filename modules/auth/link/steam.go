@@ -129,7 +129,6 @@ func VerifySteamOpenIDCallback(ctx context.Context, cfg config.Steam, apiUrl str
 		return "", ErrInvalidAssertion
 	}
 
-	// JoinPath leaves the path of a host-only URL without its leading slash.
 	callbackPath := "/" + strings.TrimPrefix(callback.Path, "/")
 	if returnTo.Scheme != callback.Scheme || returnTo.Host != callback.Host || returnTo.Path != callbackPath {
 		reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- openid.return_to is not the callback url")
