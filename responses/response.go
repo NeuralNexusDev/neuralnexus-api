@@ -196,9 +196,23 @@ func Forbidden(w http.ResponseWriter, r *http.Request, message string) {
 	).SendProblem(w, r)
 }
 
+// NotAcceptable -- Send a Not Acceptable response as JSON
+func NotAcceptable(w http.ResponseWriter, r *http.Request, message string) {
+ if message == "" {
+  message = "This content type cannot be accepted"
+ }
+	NewProblem(
+		"about:blank",
+		http.StatusNotAcceptable,
+		"Not Acceptable",
+		message,
+		"https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/406",
+	).sendJSON(w)
+}
+
 // NotFound -- Send a NotFoundResponse as JSON or XML
 func NotFound(w http.ResponseWriter, r *http.Request, message string) {
-	NewNotFoundProblem(message).SendProblem(w, r)
+ NewNotFoundProblem(message).SendProblem(w, r)
 }
 
 // Conflict -- Send a ConflictResponse as JSON or XML
