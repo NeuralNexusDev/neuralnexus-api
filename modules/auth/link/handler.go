@@ -133,7 +133,7 @@ func (h *handler) OpenID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	steamID64, err := VerifySteamOpenIDCallback(ctx, h.cfg.Steam, r.URL.Query())
+	steamID64, err := VerifySteamOpenIDCallback(ctx, h.cfg.Steam, h.cfg.ApiUrl, r.URL.Query())
 	if err != nil {
 		reqctx.Log(ctx, "Failed to verify Steam OpenID callback:\n\t", err.Error())
 		switch err {

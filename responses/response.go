@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/goccy/go-json"
@@ -23,25 +24,55 @@ type ProtoEncoder interface {
 
 // -------------- Functions --------------
 
-// SendStruct -- Send a struct as JSON, XML or Protobuf
+func acceptedType(r *http.Request) string {
+	first, _, _ := strings.Cut(r.Header.Get("Accept"), ",")
+	return strings.TrimSpace(first)
+}
+
+// SendStruct -- Send a struct as JSON, XML or Protobuf, or answer 406 when the first requested type cannot be produced
 func SendStruct[T any](w http.ResponseWriter, r *http.Request, statusCode int, data T) {
-	var content string = "application/"
-	var structBytes []byte
-	switch accept := r.Header.Get("Accept"); accept {
-	case "application/x-protobuf":
-		content += "x-protobuf"
-		if pb, ok := any(data).(proto.Message); ok {
-			structBytes, _ = proto.Marshal(pb)
-		}
-		if encoder, ok := any(data).(ProtoEncoder); ok {
-			structBytes, _ = proto.Marshal(encoder.ToProto())
-		}
-	case "application/xml":
-		content += "xml"
-		structBytes, _ = xml.Marshal(data)
+	notAcceptable := func() {
+		NewProblem(
+			"about:blank",
+			http.StatusNotAcceptable,
+			"Not Acceptable",
+			"Not acceptable",
+			"https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/406",
+		).sendJSON(w)
 	}
-	if structBytes == nil {
-		content += "json"
+	var content string
+	var structBytes []byte
+	switch acceptedType(r) {
+	case "application/x-protobuf":
+		var message proto.Message
+		if pb, ok := any(data).(proto.Message); ok {
+			message = pb
+		} else if encoder, ok := any(data).(ProtoEncoder); ok {
+			message = encoder.ToProto()
+		} else {
+			notAcceptable()
+			return
+		}
+		var err error
+		structBytes, err = proto.Marshal(message)
+		if err != nil {
+			notAcceptable()
+			return
+		}
+		content = "application/x-protobuf"
+	case "application/xml":
+		var err error
+		structBytes, err = xml.Marshal(data)
+		if err != nil {
+			notAcceptable()
+			return
+		}
+		if len(structBytes) > 0 {
+			content = "application/xml"
+		}
+	}
+	if content == "" {
+		content = "application/json"
 		structBytes, _ = json.Marshal(data)
 	}
 
@@ -165,9 +196,23 @@ func Forbidden(w http.ResponseWriter, r *http.Request, message string) {
 	).SendProblem(w, r)
 }
 
+// NotAcceptable -- Send a Not Acceptable response as JSON
+func NotAcceptable(w http.ResponseWriter, r *http.Request, message string) {
+ if message == "" {
+  message = "This content type cannot be accepted"
+ }
+	NewProblem(
+		"about:blank",
+		http.StatusNotAcceptable,
+		"Not Acceptable",
+		message,
+		"https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/406",
+	).sendJSON(w)
+}
+
 // NotFound -- Send a NotFoundResponse as JSON or XML
 func NotFound(w http.ResponseWriter, r *http.Request, message string) {
-	NewNotFoundProblem(message).SendProblem(w, r)
+ NewNotFoundProblem(message).SendProblem(w, r)
 }
 
 // Conflict -- Send a ConflictResponse as JSON or XML

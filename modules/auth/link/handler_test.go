@@ -261,7 +261,7 @@ func TestAU51OpenIDHandlerLoginHappyPath(t *testing.T) {
 		"openid.identity":     {"https://steamcommunity.com/openid/id/76561198000000000"},
 		"openid.signed":       {"op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle"},
 		"openid.sig":          {"deadbeef=="},
-		"openid.return_to":    {"https://neuralnexus.test/api/openid"},
+		"openid.return_to":    {"https://api.neuralnexus.test/api/openid?state=" + url.QueryEscape(stateB64)},
 		"openid.assoc_handle": {"handle1"},
 	}
 	r := testutil.NewRequest(http.MethodGet, "/api/openid?"+q.Encode(), nil)
@@ -331,14 +331,15 @@ func auSteamTransportBody(t *testing.T, checkStatus, summaryStatus int, summaryB
 
 func auOpenIDRequest(t *testing.T, state OAuthState) *http.Request {
 	t.Helper()
+	stateB64 := encodeState(t, state)
 	q := url.Values{
-		"state":               {encodeState(t, state)},
+		"state":               {stateB64},
 		"openid.mode":         {"id_res"},
 		"openid.claimed_id":   {"https://steamcommunity.com/openid/id/76561198000000000"},
 		"openid.identity":     {"https://steamcommunity.com/openid/id/76561198000000000"},
 		"openid.signed":       {"op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle"},
 		"openid.sig":          {"deadbeef=="},
-		"openid.return_to":    {"https://neuralnexus.test/api/openid"},
+		"openid.return_to":    {"https://api.neuralnexus.test/api/openid?state=" + url.QueryEscape(stateB64)},
 		"openid.assoc_handle": {"handle1"},
 	}
 	r := testutil.NewRequest(http.MethodGet, "/api/openid?"+q.Encode(), nil)
@@ -791,6 +792,36 @@ func TestAU75to76SecondPlatformAccountConflict(t *testing.T) {
 
 		requireProblemRedirect(t, w, redirect, http.StatusConflict, msgUserAlreadyLinkedToPlatform)
 	})
+}
+
+func TestAU77to78OpenIDHandlerRejectsReturnToMismatch(t *testing.T) {
+	steamState := OAuthState{Platform: PlatformSteam, Nonce: "test-nonce", RedirectURI: "https://neuralnexus.test/done", Mode: ModeLogin}
+	tests := []struct {
+		name     string
+		returnTo func(stateB64 string) string
+	}{
+		{"AU-77_OpenIDHandlerReturnToOnSiteOrigin", func(stateB64 string) string {
+			return "https://neuralnexus.test/api/openid?state=" + url.QueryEscape(stateB64)
+		}},
+		{"AU-78_OpenIDHandlerReturnToOtherState", func(string) string {
+			return "https://api.neuralnexus.test/api/openid?state=other"
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			auSteamTransport(t, http.StatusOK, http.StatusOK)
+			r := auOpenIDRequest(t, steamState)
+			q := r.URL.Query()
+			q.Set("openid.return_to", tc.returnTo(q.Get("state")))
+			r.URL.RawQuery = q.Encode()
+			w := httptest.NewRecorder()
+			ss := &authtest.FakeSessionService{CreateJWTFunc: func(*session.Session) (string, error) { return "test-jwt", nil }}
+
+			NewHandler(auConfig(), &stubAccountService{}, &stubLinkAccountStore{}, ss, nil, auSiteURL).OpenID(w, r)
+
+			requireProblemRedirect(t, w, steamState.RedirectURI, http.StatusBadRequest, msgInvalidState)
+		})
+	}
 }
 
 type stubService struct {

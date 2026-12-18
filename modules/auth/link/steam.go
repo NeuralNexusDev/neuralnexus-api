@@ -22,6 +22,8 @@ import (
 
 // -------------- Global Variables --------------
 
+const maxCheckAuthReplyBytes = 4096
+
 var (
 	ErrInvalidAssertion         = errors.New("invalid openid assertion")
 	ErrSteamOpenIDCheck         = errors.New("steam openid check_authentication error")
@@ -76,7 +78,19 @@ func (s *SteamData) CreateLinkedAccount(userID string) *LinkedAccount {
 
 // VerifySteamOpenIDCallback verifies an OpenID 2.0 assertion by POSTing it
 // back to Steam's own endpoint, returning the caller's SteamID64.
-func VerifySteamOpenIDCallback(ctx context.Context, cfg config.Steam, query url.Values) (string, error) {
+func VerifySteamOpenIDCallback(ctx context.Context, cfg config.Steam, apiUrl string, query url.Values) (string, error) {
+	checkValues := url.Values{}
+	for k, v := range query {
+		if !strings.HasPrefix(k, "openid.") {
+			continue
+		}
+		if len(v) > 1 {
+			reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- repeated", k)
+			return "", ErrInvalidAssertion
+		}
+		checkValues[k] = v
+	}
+
 	if query.Get("openid.mode") != "id_res" {
 		reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- unexpected openid.mode")
 		return "", ErrInvalidAssertion
@@ -91,16 +105,51 @@ func VerifySteamOpenIDCallback(ctx context.Context, cfg config.Steam, query url.
 
 	// check_authentication only confirms the signature is valid over
 	// whatever fields openid.signed lists - it says nothing about whether
-	// claimed_id was one of them, so that has to be checked separately.
-	if !slices.Contains(strings.Split(query.Get("openid.signed"), ","), "claimed_id") {
-		reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- openid.signed does not cover claimed_id")
+	// the fields section 10.1 requires were among them, so that has to be
+	// checked separately.
+	signed := strings.Split(query.Get("openid.signed"), ",")
+	for _, name := range []string{"op_endpoint", "return_to", "response_nonce", "assoc_handle", "claimed_id", "identity"} {
+		if name == "identity" && !query.Has("openid.identity") {
+			continue
+		}
+		if !slices.Contains(signed, name) {
+			reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- openid.signed does not cover", name)
+			return "", ErrInvalidAssertion
+		}
+	}
+
+	apiBase, err := url.Parse(apiUrl)
+	if err != nil {
+		reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- api url does not parse")
+		return "", ErrInvalidAssertion
+	}
+	callback := apiBase.JoinPath("api", "openid")
+
+	returnTo, err := url.Parse(query.Get("openid.return_to"))
+	if err != nil {
+		reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- openid.return_to does not parse")
 		return "", ErrInvalidAssertion
 	}
 
-	checkValues := url.Values{}
-	for k, v := range query {
-		checkValues[k] = v
+	callbackPath := "/" + strings.TrimPrefix(callback.Path, "/")
+	if returnTo.Scheme != callback.Scheme || returnTo.Host != callback.Host || returnTo.Path != callbackPath {
+		reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- openid.return_to is not the callback url")
+		return "", ErrInvalidAssertion
 	}
+
+	returnToQuery := returnTo.Query()
+	for key, values := range returnToQuery {
+		if !slices.Equal(query[key], values) {
+			reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- openid.return_to parameter differs from the request:", key)
+			return "", ErrInvalidAssertion
+		}
+	}
+
+	if !returnToQuery.Has("state") {
+		reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- openid.return_to has no state")
+		return "", ErrInvalidAssertion
+	}
+
 	checkValues.Set("openid.mode", "check_authentication")
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.OpenIDLoginURL, strings.NewReader(checkValues.Encode()))
@@ -120,9 +169,13 @@ func VerifySteamOpenIDCallback(ctx context.Context, cfg config.Steam, query url.
 		return "", ErrSteamOpenIDCheck
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCheckAuthReplyBytes+1))
 	if err != nil {
 		return "", err
+	}
+	if len(body) > maxCheckAuthReplyBytes {
+		reqctx.Log(ctx, ErrSteamOpenIDCheck.Error(), "- reply is longer than the bound")
+		return "", ErrSteamOpenIDCheck
 	}
 	if !responseIsValid(body) {
 		reqctx.Log(ctx, ErrInvalidAssertion.Error(), "- steam rejected the openid assertion")
